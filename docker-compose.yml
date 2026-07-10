@@ -1,0 +1,18 @@
+services:
+  db:
+    # postgis/postgis has no arm64 (Apple Silicon) build, so we use kartoza's image instead,
+    # which ships the same PostGIS extension on top of Postgres 17.
+    image: kartoza/postgis:17-3.5
+    environment:
+      POSTGRES_DBNAME: smartgridops
+      POSTGRES_USER: smartgridops
+      POSTGRES_PASS: smartgridops
+    ports:
+      # host port 5433, not 5432: this machine already has a local Homebrew Postgres
+      # listening on 5432, and we don't want to touch that service.
+      - "5433:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+volumes:
+  db_data:
