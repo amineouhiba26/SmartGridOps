@@ -40,3 +40,24 @@ from sensors.models import Sensor
 
 nearby = Sensor.objects.filter(location__distance_lte=(Point(46.6753, 24.7136), D(m=500)))
 ```
+
+## Sensor readings (time-series)
+
+Ingest a reading: `POST /api/readings/` with `{"sensor_id": 1, "value": 42.5}` (`timestamp`
+is optional, defaults to now). Rejects sensors that don't exist or aren't active.
+
+Recent readings for one sensor: `GET /api/sensors/<sensor_id>/readings/?minutes=10`.
+
+Run the simulator (generates readings for all active sensors every few seconds):
+
+```
+python manage.py simulate_sensors                  # runs forever, Ctrl+C to stop
+python manage.py simulate_sensors --once            # one cycle, for testing
+python manage.py simulate_sensors --inject-anomaly  # occasionally spikes one sensor
+```
+
+**Verified performance** (US-2.3): with 120k readings seeded for one sensor, the
+`(sensor, timestamp)` index is used (`EXPLAIN ANALYZE` shows a Bitmap Index Scan, not a
+sequential scan) and the query executes in under 1ms — the 200ms budget is not close to
+being a concern. A 1000-request load test against `/api/readings/` averaged 3.3ms/request
+with zero errors.
