@@ -122,3 +122,33 @@ class AlertListViewTests(APITestCase):
     def test_unauthenticated_request_is_rejected(self):
         response = self.client.get('/api/alerts/')
         self.assertEqual(response.status_code, 403)
+
+
+class AlertResolveViewTests(APITestCase):
+    def setUp(self):
+        self.zone_a = Zone.objects.create(name='Zone A', zone_type=Zone.ZoneType.RESIDENTIAL, boundary=TEST_BOUNDARY)
+        self.zone_b = Zone.objects.create(name='Zone B', zone_type=Zone.ZoneType.INDUSTRIAL, boundary=Polygon((
+            (46.75, 24.65), (46.75, 24.80), (46.90, 24.80), (46.90, 24.65), (46.75, 24.65),
+        )))
+        sensor_a = Sensor.objects.create(zone=self.zone_a, sensor_type=Sensor.SensorType.WATER, location=Point(46.6753, 24.7136))
+        self.alert = Alert.objects.create(sensor=sensor_a, severity=Alert.Severity.HIGH, z_score=8.0)
+
+    def test_operator_can_resolve_an_alert_in_their_own_zone(self):
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR, zone=self.zone_a)
+        self.client.force_authenticate(operator)
+
+        response = self.client.post(f'/api/alerts/{self.alert.id}/resolve/')
+
+        self.assertEqual(response.status_code, 200)
+        self.alert.refresh_from_db()
+        self.assertEqual(self.alert.status, Alert.Status.RESOLVED)
+
+    def test_operator_cannot_resolve_an_alert_in_another_zone(self):
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR, zone=self.zone_b)
+        self.client.force_authenticate(operator)
+
+        response = self.client.post(f'/api/alerts/{self.alert.id}/resolve/')
+
+        self.assertEqual(response.status_code, 403)
+        self.alert.refresh_from_db()
+        self.assertEqual(self.alert.status, Alert.Status.OPEN)
