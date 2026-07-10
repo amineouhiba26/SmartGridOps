@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     'zones',
     'sensors',
     'readings',
+    'alerts',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -130,3 +131,19 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+
+
+# Celery (background/scheduled tasks — the anomaly scan in Sprint 3, the AI summary
+# agent in Sprint 6). Redis also backs Channels in Sprint 4; one instance, reused.
+CELERY_BROKER_URL = config('REDIS_URL', default='redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = config('REDIS_URL', default='redis://localhost:6379/0')
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE
+
+CELERY_BEAT_SCHEDULE = {
+    'scan-for-anomalies': {
+        'task': 'alerts.tasks.scan_for_anomalies',
+        'schedule': 300.0,  # every 5 minutes, per US-3.1
+    },
+}
