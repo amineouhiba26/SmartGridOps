@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from accounts.models import User
 from sensors.models import Sensor
 from zones.models import Zone
 
@@ -52,17 +53,34 @@ class RecentReadingsQueryTests(APITestCase):
     """US-2.3: recent readings for a sensor, filtered by a time window."""
 
     def setUp(self):
-        zone = Zone.objects.create(name='Zone B', zone_type=Zone.ZoneType.RESIDENTIAL, boundary=TEST_BOUNDARY)
+        self.zone = Zone.objects.create(name='Zone B', zone_type=Zone.ZoneType.RESIDENTIAL, boundary=TEST_BOUNDARY)
         self.sensor = Sensor.objects.create(
-            zone=zone, sensor_type=Sensor.SensorType.WATER, location=Point(46.6753, 24.7136),
+            zone=self.zone, sensor_type=Sensor.SensorType.WATER, location=Point(46.6753, 24.7136),
         )
         now = timezone.now()
         self.recent = Reading.objects.create(sensor=self.sensor, value=1, timestamp=now - timedelta(minutes=5))
         self.old = Reading.objects.create(sensor=self.sensor, value=2, timestamp=now - timedelta(hours=2))
+        self.supervisor = User.objects.create_user('supervisor', password='x', role=User.Role.SUPERVISOR)
 
     def test_only_recent_readings_are_returned(self):
+        self.client.force_authenticate(self.supervisor)
         response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=10')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         values = [r['value'] for r in response.data]
         self.assertIn(self.recent.value, values)
         self.assertNotIn(self.old.value, values)
+
+    def test_unauthenticated_request_is_rejected(self):
+        response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=10')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_operator_from_another_zone_is_blocked(self):
+        other_zone = Zone.objects.create(name='Zone C', zone_type=Zone.ZoneType.RESIDENTIAL, boundary=Polygon((
+            (46.90, 24.90), (46.90, 24.95), (46.95, 24.95), (46.95, 24.90), (46.90, 24.90),
+        )))
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR, zone=other_zone)
+        self.client.force_authenticate(operator)
+
+        response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=10')
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

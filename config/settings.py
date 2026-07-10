@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     'sensors',
     'readings',
     'alerts',
+    'incidents',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
