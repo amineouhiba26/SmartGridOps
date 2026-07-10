@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'readings',
     'alerts',
     'incidents',
+    'agents',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -162,3 +163,7 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 300.0,  # every 5 minutes, per US-3.1
     },
 }
+
+# Ollama (Sprint 6's AI summary agent) — runs locally, no API key needed.
+OLLAMA_HOST = config('OLLAMA_HOST', default='http://localhost:11434')
+OLLAMA_MODEL = config('OLLAMA_MODEL', default='llama3.1')

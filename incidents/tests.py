@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.gis.geos import Point, Polygon
 from rest_framework.test import APITestCase
 
@@ -32,6 +34,19 @@ class IncidentCreationPermissionTests(APITestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Incident.objects.count(), 0)
+
+    @patch('incidents.views.generate_incident_summary')
+    def test_creating_an_incident_dispatches_the_summary_task(self, mock_task):
+        """US-6.1: creating an Incident kicks off the AI summary — async, not
+        blocking this request (mocked here; agents/tests.py covers the task itself)."""
+        supervisor = User.objects.create_user('supervisor', password='x', role=User.Role.SUPERVISOR)
+        self.client.force_authenticate(supervisor)
+
+        response = self.client.post('/api/incidents/', {'alerts': [self.alert.id]})
+
+        self.assertEqual(response.status_code, 201)
+        incident_id = response.data['id']
+        mock_task.delay.assert_called_once_with(incident_id)
 
     def test_supervisor_can_create_an_incident(self):
         supervisor = User.objects.create_user('supervisor', password='x', role=User.Role.SUPERVISOR)
