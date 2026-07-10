@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import numpy as np
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from readings.models import Reading
@@ -47,14 +48,31 @@ def scan_sensor_for_anomaly(sensor):
         return None
 
     # Duplicate suppression (US-3.2): one ongoing anomaly = one alert, not one per scan.
+    # This check-then-create isn't atomic by itself — two scans running at the same
+    # moment could both pass it — so the real guarantee is the UniqueConstraint on
+    # Alert (alerts/models.py). This check is just a fast, cheap way to skip the
+    # common case without hitting the database's constraint machinery every time.
     if Alert.objects.filter(sensor=sensor, status=Alert.Status.OPEN).exists():
         return None
 
-    alert = Alert.objects.create(
-        sensor=sensor,
-        severity=severity_for_z_score(z_score),
-        z_score=z_score,
-    )
+    try:
+        # transaction.atomic() here creates a savepoint just for this insert. If it
+        # fails, only this savepoint rolls back — not any outer transaction the
+        # caller might already be inside (e.g. Django's TestCase wraps every test
+        # in one). Catching IntegrityError without this would otherwise leave
+        # Postgres refusing every later query until a rollback happens.
+        with transaction.atomic():
+            alert = Alert.objects.create(
+                sensor=sensor,
+                severity=severity_for_z_score(z_score),
+                z_score=z_score,
+            )
+    except IntegrityError:
+        # Lost the race: another scan created an open alert for this sensor between
+        # our check above and this insert. That's fine — the invariant ("one open
+        # alert per sensor") still held, we just weren't the one who created it.
+        return None
+
     broadcast_alert(alert)  # US-4.1: push it to WebSocket clients within ~1s
     return alert
 

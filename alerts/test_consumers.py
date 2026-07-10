@@ -57,6 +57,17 @@ class AlertConsumerTests(TransactionTestCase):
         connected, _ = await communicator.connect()
         self.assertFalse(connected)
 
+    async def test_operator_with_no_zone_assigned_is_rejected(self):
+        """Fail-closed: a half-set-up Operator account (no zone yet) shouldn't
+        fall through to the all-zones group — it should get no group at all."""
+        operator_no_zone = await sync_to_async(User.objects.create_user)(
+            'operator_no_zone', password='x', role=User.Role.OPERATOR,
+        )
+        communicator = WebsocketCommunicator(AlertConsumer.as_asgi(), '/ws/alerts/')
+        communicator.scope['user'] = operator_no_zone
+        connected, _ = await communicator.connect()
+        self.assertFalse(connected)
+
     async def test_operator_only_sees_alerts_from_their_own_zone(self):
         operator_a_socket = await self.connect_as(self.operator_a)
         operator_b_socket = await self.connect_as(self.operator_b)

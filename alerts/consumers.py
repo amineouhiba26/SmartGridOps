@@ -21,7 +21,14 @@ class AlertConsumer(AsyncWebsocketConsumer):
             await self.close()
             return
 
-        if user.role == User.Role.OPERATOR and user.zone_id:
+        if user.role == User.Role.OPERATOR:
+            # Fails closed, matching accounts.permissions.scope_to_users_zone: an
+            # Operator with no zone assigned yet gets no group at all, not the
+            # all-zones one. Falling through to ALL_ZONES_GROUP here would mean a
+            # half-set-up account sees more than a fully-configured Operator does.
+            if not user.zone_id:
+                await self.close()
+                return
             self.group_name = zone_group(user.zone_id)
         else:
             self.group_name = ALL_ZONES_GROUP

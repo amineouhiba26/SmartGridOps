@@ -104,3 +104,11 @@ class SensorListViewPermissionTests(APITestCase):
 
         ids = {s['id'] for s in response.data}
         self.assertEqual(ids, {self.sensor_a.id, self.sensor_b.id})
+
+    def test_operator_with_no_zone_assigned_sees_nothing(self):
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR)
+        self.client.force_authenticate(operator)
+
+        response = self.client.get('/api/sensors/')
+
+        self.assertEqual(response.data, [])

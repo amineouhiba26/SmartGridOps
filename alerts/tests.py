@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.gis.geos import Point, Polygon
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -85,6 +86,28 @@ class AnomalyDetectionTests(TestCase):
         new_alerts = run_anomaly_scan()
 
         self.assertEqual(new_alerts, [])
+
+    def test_database_rejects_a_second_open_alert_for_the_same_sensor(self):
+        """The real guarantee behind duplicate suppression is this DB constraint,
+        not just detection.py's Python-level check — see alerts/models.py's Meta.
+        This proves the constraint itself exists and works, independent of
+        whichever Python code path happens to call Alert.objects.create()."""
+        Alert.objects.create(sensor=self.sensor, severity=Alert.Severity.HIGH, z_score=5.0)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Alert.objects.create(sensor=self.sensor, severity=Alert.Severity.HIGH, z_score=5.0)
+
+    def test_resolved_alerts_dont_block_a_new_open_one(self):
+        """The unique constraint only applies to status='open' — a sensor that
+        already had an alert resolved can get a fresh one."""
+        old = Alert.objects.create(sensor=self.sensor, severity=Alert.Severity.HIGH, z_score=5.0)
+        old.status = Alert.Status.RESOLVED
+        old.save()
+
+        new = Alert.objects.create(sensor=self.sensor, severity=Alert.Severity.HIGH, z_score=5.0)
+
+        self.assertIsNotNone(new.pk)
 
 
 class AlertListViewTests(APITestCase):
