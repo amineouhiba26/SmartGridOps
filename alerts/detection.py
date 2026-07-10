@@ -7,6 +7,7 @@ from readings.models import Reading
 from sensors.models import Sensor
 
 from .models import Alert
+from .realtime import broadcast_alert
 
 WINDOW_MINUTES = 60  # how far back we look for a sensor's "normal" behaviour
 MIN_BASELINE_POINTS = 5  # need at least this many prior readings to trust mean/std
@@ -49,11 +50,13 @@ def scan_sensor_for_anomaly(sensor):
     if Alert.objects.filter(sensor=sensor, status=Alert.Status.OPEN).exists():
         return None
 
-    return Alert.objects.create(
+    alert = Alert.objects.create(
         sensor=sensor,
         severity=severity_for_z_score(z_score),
         z_score=z_score,
     )
+    broadcast_alert(alert)  # US-4.1: push it to WebSocket clients within ~1s
+    return alert
 
 
 def run_anomaly_scan():
