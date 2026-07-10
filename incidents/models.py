@@ -23,6 +23,10 @@ class Incident(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    # Blank means "no summary yet" — either still pending (the Celery task hasn't
+    # finished) or Ollama was unreachable and every retry failed. Either way the
+    # Incident itself works fine; this field is purely supplementary (US-6.2).
+    summary = models.TextField(blank=True, default='')
 
     def __str__(self):
         return f'Incident #{self.pk} ({self.get_status_display()})'

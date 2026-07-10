@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import IsSupervisorOrAdmin, scope_to_users_zone, user_can_access_zone
+from agents.tasks import generate_incident_summary
 
 from .models import Incident
 from .serializers import IncidentSerializer
@@ -33,7 +34,10 @@ class IncidentListCreateView(generics.ListCreateAPIView):
         return scope_to_users_zone(self.request.user, Incident.objects.all(), zone_lookup='alerts__sensor__zone_id')
 
     def perform_create(self, serializer):
-        serializer.save(assigned_to=self.request.user)
+        incident = serializer.save(assigned_to=self.request.user)
+        # .delay() queues the task on Redis and returns immediately — this request
+        # doesn't wait for the LLM to respond (US-6.1/US-6.2).
+        generate_incident_summary.delay(incident.id)
 
 
 class IncidentAcknowledgeView(APIView):
