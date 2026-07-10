@@ -1,10 +1,10 @@
 """
-WSGI config for config project.
-
-It exposes the WSGI callable as a module-level variable named ``application``.
-
-For more information on this file, see
-https://docs.djangoproject.com/en/6.0/howto/deployment/wsgi/
+WSGI entry point — kept for compatibility, but NOT what actually serves this
+project. Since Sprint 4 added Channels (which needs WebSocket support that
+plain WSGI can't provide), config/asgi.py is the real entry point `runserver`
+uses. This file is Django's default scaffolding, left in place only because
+some hosting platforms/tools still expect a wsgi.py to exist even if it's
+never actually invoked.
 """
 
 import os

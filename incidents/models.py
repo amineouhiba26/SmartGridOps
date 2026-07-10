@@ -1,3 +1,10 @@
+"""
+incidents app: the human WORKFLOW layer on top of alerts' raw detections —
+grouping related Alerts, tracking acknowledge/resolve status, and (via
+IncidentAuditLog) who did what and when. See incidents/services.py for the
+actual status-transition logic and its rules, and agents/tasks.py for how
+Incident.summary (below) gets filled in.
+"""
 from django.conf import settings
 from django.db import models
 
@@ -12,6 +19,13 @@ class Incident(models.Model):
         ACKNOWLEDGED = 'acknowledged', 'Acknowledged'
         RESOLVED = 'resolved', 'Resolved'
 
+    # ManyToManyField (unlike the ForeignKeys used everywhere else in this
+    # project) because the relationship goes both ways at once: one Incident
+    # can group several Alerts, AND — at least in principle — the same Alert
+    # could be referenced by more than one Incident. Django creates a hidden
+    # third database table behind the scenes just to store which Alert IDs
+    # go with which Incident IDs; alert.incidents.all() and
+    # incident.alerts.all() both work, in either direction, because of it.
     alerts = models.ManyToManyField(Alert, related_name='incidents')
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
     # settings.AUTH_USER_MODEL (not accounts.User directly) is the documented Django

@@ -1,3 +1,16 @@
+"""
+WHAT IS A MANAGEMENT COMMAND? Any file at <app>/management/commands/<name>.py
+defining a Command class becomes runnable as `manage.py <name>` — Django
+discovers it automatically from that folder structure, no registration
+needed. It's the standard way to write one-off or repeatable admin/dev
+scripts (seeding data, data migrations, scheduled jobs run via Celery Beat
+or cron) that need the full Django ORM/settings available, which a bare
+`python some_script.py` wouldn't have without a lot of manual setup.
+
+This one wipes and regenerates a demo dataset — 9 zones in a 3x3 grid,
+5 sensors each — so there's always something realistic to develop/demo
+against without needing real sensor hardware.
+"""
 import random
 
 from django.contrib.gis.geos import Point, Polygon

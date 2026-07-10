@@ -1,3 +1,10 @@
+"""
+Plain Python — no Django/DRF concepts here, just the math behind the fake
+sensor data (used by simulate_sensors.py, the management command). Kept in
+its own module, separate from the command itself, so it's independently
+testable (see readings/tests.py) and reusable if another command ever needs
+"a plausible reading" without the loop-forever/CLI-args machinery around it.
+"""
 import math
 import random
 

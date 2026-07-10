@@ -14,6 +14,15 @@ def build_incident_prompt(incident):
         f'Incident #{incident.id}, status: {incident.get_status_display()}',
         'Alerts in this incident:',
     ]
+    # select_related('sensor', 'sensor__zone') tells the ORM to fetch each
+    # Alert's Sensor AND that Sensor's Zone in the SAME database query (via a
+    # SQL JOIN), instead of the default behavior — which would fire a brand
+    # new query the moment `alert.sensor` (and then `alert.sensor.zone`) gets
+    # accessed inside the loop below, once per alert. Skipping this on a
+    # 3-alert incident is barely noticeable; on a 50-alert one, it's the
+    # difference between 1 query and 100 (this is the classic "N+1 query"
+    # problem Django beginners hit constantly once they start looping over
+    # related objects).
     for alert in incident.alerts.select_related('sensor', 'sensor__zone').all():
         lines.append(
             f'- {alert.get_severity_display()} severity, {alert.sensor.get_sensor_type_display()} '

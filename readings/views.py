@@ -1,3 +1,11 @@
+"""
+Two very different kinds of endpoint live in this file: one a machine/device
+posts to constantly with no human involved (ReadingCreateView), one a logged-
+in dashboard user reads from (RecentReadingsView) — hence the completely
+different permission_classes on each. generics.CreateAPIView is DRF's
+pre-built "POST -> validate via serializer -> save -> return 201" view, the
+write counterpart to ListAPIView (used throughout zones/sensors/alerts).
+"""
 from datetime import timedelta
 
 from django.shortcuts import get_object_or_404

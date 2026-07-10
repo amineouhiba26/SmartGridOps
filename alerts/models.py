@@ -1,10 +1,12 @@
+"""alerts app: anomaly DETECTION (Celery, alerts/detection.py) and live DELIVERY
+(Channels, alerts/consumers.py) of the Alert model defined below."""
 from django.db import models
 
 from sensors.models import Sensor
 
 
 class Alert(models.Model):
-    """An anomaly flagged on a sensor by the periodic scan."""
+    """An anomaly flagged on a sensor by the periodic scan (alerts/detection.py)."""
 
     class Severity(models.TextChoices):
         LOW = 'low', 'Low'

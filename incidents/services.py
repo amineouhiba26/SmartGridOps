@@ -1,3 +1,13 @@
+"""
+The status-transition rules for an Incident (open -> acknowledged ->
+resolved), kept separate from incidents/views.py on purpose — this is the
+same "business logic lives in its own plain-function module, views.py just
+calls it" pattern as alerts/detection.py. Two payoffs: incidents/tests.py can
+test these rules directly without going through HTTP at all, and if a second
+way to trigger an acknowledge/resolve ever existed (a management command, a
+different endpoint), it would call these same two functions rather than
+re-implementing the rules.
+"""
 from django.utils import timezone
 
 from .models import Incident, IncidentAuditLog

@@ -14,9 +14,18 @@ def _generate_and_store_summary(incident_id):
     prompt = build_incident_prompt(incident)
     summary = generate_summary(prompt)
     incident.summary = summary
+    # update_fields=['summary'] makes Django only UPDATE that one column,
+    # instead of every field on the model. Matters here specifically because
+    # this task runs sometime after the incident was created — an Operator
+    # could have acknowledged it in the meantime, and a plain .save() would
+    # overwrite THAT change with the stale status this Python object was
+    # loaded with a moment ago.
     incident.save(update_fields=['summary'])
 
 
+# bind=True makes Celery pass the task instance itself as the first argument
+# (self, below) — needed to access retry-related functionality, though this
+# particular task only uses it indirectly via autoretry_for.
 @shared_task(bind=True, autoretry_for=(Exception,), retry_backoff=True, retry_backoff_max=60, max_retries=3)
 def generate_incident_summary(self, incident_id):
     """Runs after an Incident is created (see incidents/views.py). Fully async —

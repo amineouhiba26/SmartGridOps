@@ -1,3 +1,12 @@
+"""
+AlertListView uses a generic view (like zones/sensors' list views) since it's
+a standard "GET -> filtered list" endpoint. AlertResolveView doesn't fit any
+of DRF's generic view shapes (it's a POST that doesn't create a new object or
+map cleanly onto "update this object's fields from the request body") — for
+that, plain APIView is DRF's base class: you write the HTTP method
+(post/get/...) as a regular method yourself, with full control, and DRF
+still gives you request parsing, permission checks, and response rendering.
+"""
 from rest_framework import generics
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
