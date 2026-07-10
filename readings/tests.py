@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.gis.geos import Point, Polygon
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -14,8 +15,10 @@ from .models import Reading
 TEST_BOUNDARY = Polygon((
     (46.60, 24.65), (46.60, 24.80), (46.75, 24.80), (46.75, 24.65), (46.60, 24.65),
 ))
+TEST_INGEST_KEY = 'test-ingest-key'
 
 
+@override_settings(INGEST_API_KEY=TEST_INGEST_KEY)
 class ReadingIngestionTests(APITestCase):
     """US-2.1: POST /api/readings/ accepts a reading, validates the sensor."""
 
@@ -30,23 +33,44 @@ class ReadingIngestionTests(APITestCase):
             location=Point(46.6753, 24.7136), status=Sensor.Status.INACTIVE,
         )
 
+    def post_reading(self, data, key=TEST_INGEST_KEY):
+        headers = {'X-Ingest-Key': key} if key is not None else {}
+        return self.client.post('/api/readings/', data, headers=headers)
+
     def test_valid_reading_is_created(self):
-        response = self.client.post('/api/readings/', {'sensor_id': self.active_sensor.id, 'value': 42.5})
+        response = self.post_reading({'sensor_id': self.active_sensor.id, 'value': 42.5})
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Reading.objects.count(), 1)
 
     def test_timestamp_defaults_to_now_when_omitted(self):
-        response = self.client.post('/api/readings/', {'sensor_id': self.active_sensor.id, 'value': 10})
+        response = self.post_reading({'sensor_id': self.active_sensor.id, 'value': 10})
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertIsNotNone(Reading.objects.get().timestamp)
 
     def test_nonexistent_sensor_is_rejected(self):
-        response = self.client.post('/api/readings/', {'sensor_id': 99999, 'value': 10})
+        response = self.post_reading({'sensor_id': 99999, 'value': 10})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_inactive_sensor_is_rejected(self):
-        response = self.client.post('/api/readings/', {'sensor_id': self.inactive_sensor.id, 'value': 10})
+        response = self.post_reading({'sensor_id': self.inactive_sensor.id, 'value': 10})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_missing_ingest_key_is_rejected(self):
+        response = self.post_reading({'sensor_id': self.active_sensor.id, 'value': 10}, key=None)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Reading.objects.count(), 0)
+
+    def test_wrong_ingest_key_is_rejected(self):
+        response = self.post_reading({'sensor_id': self.active_sensor.id, 'value': 10}, key='not-the-real-key')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Reading.objects.count(), 0)
+
+    @override_settings(INGEST_API_KEY='')
+    def test_unconfigured_ingest_key_fails_closed(self):
+        """If INGEST_API_KEY was never set in .env, ingestion should refuse
+        everything rather than silently accepting unauthenticated requests."""
+        response = self.post_reading({'sensor_id': self.active_sensor.id, 'value': 10}, key='')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class RecentReadingsQueryTests(APITestCase):
@@ -84,3 +108,18 @@ class RecentReadingsQueryTests(APITestCase):
         response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=10')
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_operator_with_no_zone_assigned_is_blocked(self):
+        """Fail-closed check: an Operator account with no zone yet shouldn't see
+        MORE than a fully-configured one — it should see nothing at all."""
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR)
+        self.client.force_authenticate(operator)
+
+        response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=10')
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_non_numeric_minutes_returns_400_not_500(self):
+        self.client.force_authenticate(self.supervisor)
+        response = self.client.get(f'/api/sensors/{self.sensor.id}/readings/?minutes=not-a-number')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

@@ -65,3 +65,13 @@ class ZoneListViewPermissionTests(APITestCase):
     def test_unauthenticated_request_is_rejected(self):
         response = self.client.get('/api/zones/')
         self.assertEqual(response.status_code, 403)
+
+    def test_operator_with_no_zone_assigned_sees_nothing(self):
+        """Fail-closed check: a half-set-up Operator account shouldn't see MORE
+        than a fully-configured one — it should see zero zones, not every zone."""
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR)
+        self.client.force_authenticate(operator)
+
+        response = self.client.get('/api/zones/')
+
+        self.assertEqual(response.data, [])

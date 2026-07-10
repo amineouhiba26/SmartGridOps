@@ -167,3 +167,7 @@ CELERY_BEAT_SCHEDULE = {
 # Ollama (Sprint 6's AI summary agent) — runs locally, no API key needed.
 OLLAMA_HOST = config('OLLAMA_HOST', default='http://localhost:11434')
 OLLAMA_MODEL = config('OLLAMA_MODEL', default='llama3.1')
+
+# Shared secret the sensor ingestion endpoint requires (readings/permissions.py).
+# No default on purpose: if this isn't set in .env, ingestion fails closed.
+INGEST_API_KEY = config('INGEST_API_KEY', default='')

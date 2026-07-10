@@ -19,7 +19,8 @@ class IncidentSerializer(serializers.ModelSerializer):
         model = Incident
         fields = [
             'id', 'alerts', 'status', 'assigned_to',
-            'created_at', 'acknowledged_at', 'resolved_at', 'audit_logs',
+            'created_at', 'acknowledged_at', 'resolved_at', 'summary', 'audit_logs',
         ]
         # status only changes via the acknowledge/resolve actions, not a direct PATCH.
-        read_only_fields = ['status', 'assigned_to', 'created_at', 'acknowledged_at', 'resolved_at']
+        # summary is filled in later by the agents Celery task — read-only here too.
+        read_only_fields = ['status', 'assigned_to', 'created_at', 'acknowledged_at', 'resolved_at', 'summary']

@@ -93,6 +93,60 @@ class IncidentListViewPermissionTests(APITestCase):
         ids = {i['id'] for i in response.data}
         self.assertEqual(ids, {self.incident_a.id, self.incident_b.id})
 
+    def test_operator_with_no_zone_assigned_sees_nothing(self):
+        operator = User.objects.create_user('operator', password='x', role=User.Role.OPERATOR)
+        self.client.force_authenticate(operator)
+
+        response = self.client.get('/api/incidents/')
+
+        self.assertEqual(response.data, [])
+
+
+class IncidentStatusTransitionTests(APITestCase):
+    """Fix: acknowledge/resolve now validate the current status instead of
+    silently overwriting it (e.g. re-acknowledging a resolved incident)."""
+
+    def setUp(self):
+        zone = Zone.objects.create(name='Zone A', zone_type=Zone.ZoneType.RESIDENTIAL, boundary=ZONE_A_BOUNDARY)
+        sensor = Sensor.objects.create(zone=zone, sensor_type=Sensor.SensorType.WATER, location=Point(46.62, 24.67))
+        alert = Alert.objects.create(sensor=sensor, severity=Alert.Severity.HIGH, z_score=8.0)
+        self.incident = Incident.objects.create()
+        self.incident.alerts.add(alert)
+        self.supervisor = User.objects.create_user('supervisor', password='x', role=User.Role.SUPERVISOR)
+        self.client.force_authenticate(self.supervisor)
+
+    def test_cannot_acknowledge_an_already_resolved_incident(self):
+        self.client.post(f'/api/incidents/{self.incident.id}/resolve/')
+
+        response = self.client.post(f'/api/incidents/{self.incident.id}/acknowledge/')
+
+        self.assertEqual(response.status_code, 400)
+        self.incident.refresh_from_db()
+        self.assertEqual(self.incident.status, Incident.Status.RESOLVED)
+
+    def test_cannot_acknowledge_twice(self):
+        self.client.post(f'/api/incidents/{self.incident.id}/acknowledge/')
+
+        response = self.client.post(f'/api/incidents/{self.incident.id}/acknowledge/')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(IncidentAuditLog.objects.filter(action=IncidentAuditLog.Action.ACKNOWLEDGED).count(), 1)
+
+    def test_cannot_resolve_twice(self):
+        self.client.post(f'/api/incidents/{self.incident.id}/resolve/')
+
+        response = self.client.post(f'/api/incidents/{self.incident.id}/resolve/')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(IncidentAuditLog.objects.filter(action=IncidentAuditLog.Action.RESOLVED).count(), 1)
+
+    def test_can_resolve_directly_from_open_without_acknowledging_first(self):
+        response = self.client.post(f'/api/incidents/{self.incident.id}/resolve/')
+
+        self.assertEqual(response.status_code, 200)
+        self.incident.refresh_from_db()
+        self.assertEqual(self.incident.status, Incident.Status.RESOLVED)
+
 
 class IncidentAcknowledgeResolveTests(APITestCase):
     """US-5.3: acknowledge/resolve an incident, zone-gated, tracked in the audit log."""

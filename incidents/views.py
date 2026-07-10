@@ -1,5 +1,5 @@
 from rest_framework import generics
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -9,7 +9,7 @@ from agents.tasks import generate_incident_summary
 
 from .models import Incident
 from .serializers import IncidentSerializer
-from .services import acknowledge_incident, resolve_incident
+from .services import InvalidIncidentTransition, acknowledge_incident, resolve_incident
 
 
 def _can_access_incident(user, incident):
@@ -47,7 +47,10 @@ class IncidentAcknowledgeView(APIView):
         incident = generics.get_object_or_404(Incident, pk=pk)
         if not _can_access_incident(request.user, incident):
             raise PermissionDenied("You can't act on an incident outside your zone.")
-        acknowledge_incident(incident, request.user)
+        try:
+            acknowledge_incident(incident, request.user)
+        except InvalidIncidentTransition as exc:
+            raise ValidationError(str(exc))
         return Response(IncidentSerializer(incident).data)
 
 
@@ -58,5 +61,8 @@ class IncidentResolveView(APIView):
         incident = generics.get_object_or_404(Incident, pk=pk)
         if not _can_access_incident(request.user, incident):
             raise PermissionDenied("You can't act on an incident outside your zone.")
-        resolve_incident(incident, request.user)
+        try:
+            resolve_incident(incident, request.user)
+        except InvalidIncidentTransition as exc:
+            raise ValidationError(str(exc))
         return Response(IncidentSerializer(incident).data)
