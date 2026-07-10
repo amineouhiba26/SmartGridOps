@@ -40,9 +40,11 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.gis',  # GeoDjango: adds spatial model fields (PointField, PolygonField, ...)
+    'rest_framework',
     'accounts',
     'zones',
     'sensors',
+    'readings',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
