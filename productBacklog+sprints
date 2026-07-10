@@ -1,0 +1,503 @@
+# Smart Grid Ops — Product Backlog & Sprint Plan
+
+**Project:** Real-time smart city infrastructure monitoring platform (traffic / energy / water)
+**Stack:** Django + DRF + Channels + Celery + PostGIS + Redis + Angular + Ollama
+**Purpose:** CV/portfolio project targeting Django roles (Saudi Arabia market)
+
+---
+
+## 1. Epics
+
+| ID | Epic | Why it exists |
+|----|------|----------------|
+| E1 | Zone & Sensor Registry (GeoDjango) | Proves spatial data modeling — rare portfolio skill |
+| E2 | Sensor Data Ingestion & Simulation | Proves handling of high-volume time-series writes |
+| E3 | Anomaly Detection Pipeline (Celery) | Proves async task orchestration, not request-blocking logic |
+| E4 | Real-Time Alerting (Channels) | Proves WebSocket / async Django, the hardest differentiator |
+| E5 | RBAC & Incident Management | Proves you understand Django auth/permissions beyond `is_staff` |
+| E6 | AI Summary Agent | Proves scoped, honest use of LLMs (not agent-cosplay) |
+| E7 | Ops Dashboard (Angular) | Demo-able surface — what recruiters actually watch |
+| E8 | Testing, DevOps, Portfolio Polish | Proves production-mindedness, not just "it runs on my machine" |
+
+---
+
+## 2. Full Product Backlog (User Stories)
+
+Each story has: description, acceptance criteria, technical notes, story points (rough, solo-dev scale).
+
+### E1 — Zone & Sensor Registry
+
+**US-1.1** As an admin, I can define city zones with real geographic boundaries.
+- AC: `Zone` model with `PolygonField`, name, zone type (residential/industrial/transport), created via admin map widget.
+- Tech notes: use `django.contrib.gis.db.models.PolygonField`; enable `OSMWidget` in admin for visual polygon drawing.
+- Points: 5
+
+**US-1.2** As an admin, I can register sensors with exact coordinates inside a zone.
+- AC: `Sensor` model with `PointField`, type (traffic/energy/water), status (active/inactive/faulty), FK to `Zone`.
+- Tech notes: on save, validate point falls within assigned zone using `zone.boundary.contains(point)`.
+- Points: 5
+
+**US-1.3** As a developer, I can query "which zone contains point X" and "which sensors are within N meters of a point."
+- AC: two working spatial queries, unit tested, documented with example in README.
+- Tech notes: `ST_Contains`, `Distance` from `django.contrib.gis.db.models.functions`.
+- Points: 3
+
+**US-1.4** As an admin, I can view all zones/sensors on a map in Django admin.
+- AC: admin list view shows sensor count per zone; map widget shows polygons + points overlaid.
+- Points: 3
+
+**Definition of done for E1:** seed script populates 8-10 zones with real-world-plausible coordinates and 40+ sensors; all spatial queries covered by at least one automated test.
+
+---
+
+### E2 — Sensor Data Ingestion & Simulation
+
+**US-2.1** As a system, I can ingest a sensor reading via API.
+- AC: `POST /api/readings/` accepts `{sensor_id, value, timestamp}`, validates sensor exists and is active, returns 201.
+- Tech notes: index on `(sensor_id, timestamp)`; consider `timestamp` as DB-generated default if not provided.
+- Points: 3
+
+**US-2.2** As a developer, I have a synthetic sensor simulator generating realistic data continuously.
+- AC: `manage.py simulate_sensors` runs indefinitely, posts readings for all active sensors on an interval, with per-type baseline + noise (traffic: 0-100 congestion score, energy: kWh load curve by time of day, water: pressure in bar).
+- Tech notes: build as a Django management command using `time.sleep` loop or `asyncio`; occasional deliberate spike injection via `--inject-anomaly` flag for demo purposes.
+- Points: 5
+
+**US-2.3** As a developer, I can query recent readings per sensor efficiently.
+- AC: endpoint/query returns last N minutes of readings for a sensor in <200ms with 100k+ rows seeded.
+- Tech notes: confirm index is actually used (`EXPLAIN ANALYZE`); this is an interview talking point, don't skip verifying it.
+- Points: 3
+
+**Definition of done for E2:** simulator running continuously for 24h+ without crash; ingestion endpoint load-tested with basic script (even just a loop of 1000 requests).
+
+---
+
+### E3 — Anomaly Detection Pipeline
+
+**US-3.1** As a system, I periodically scan recent readings per sensor for anomalies.
+- AC: Celery Beat task runs every 5 minutes, computes rolling mean/std (last 1h window) per sensor, flags z-score > 3 as anomalous.
+- Tech notes: keep this in plain numpy first; only reach for scikit-learn (isolation forest) as a stretch goal, and be ready to explain the tradeoff in an interview.
+- Points: 8
+
+**US-3.2** As a system, when an anomaly is detected, an Alert record is created (not duplicated if already open for same sensor).
+- AC: `Alert` model created with severity (based on z-score magnitude), linked sensor, timestamp, status=open; duplicate suppression logic so one ongoing anomaly = one alert, not one per scan cycle.
+- Points: 5
+
+**US-3.3** As a developer, I can trigger a manual anomaly scan for testing.
+- AC: management command `manage.py scan_anomalies --once` runs the same logic on demand.
+- Points: 2
+
+**Definition of done for E3:** injecting a synthetic spike (US-2.2's `--inject-anomaly`) reliably produces exactly one Alert within one scan cycle, verified by test.
+
+---
+
+### E4 — Real-Time Alerting (Channels)
+
+**US-4.1** As an ops dashboard user, I receive live alerts via WebSocket without refreshing.
+- AC: Channels consumer at `/ws/alerts/`, client joins a group based on zone or "all" (per role), new Alert triggers broadcast to relevant group(s) within 1s of creation.
+- Tech notes: this is the hardest sprint — budget 1.5-2x the estimate. Use Redis as the channel layer backend (you'll already have Redis for Celery, reuse it).
+- Points: 13
+
+**US-4.2** As a supervisor, I see alerts from all zones; as an operator, I only see alerts from my assigned zone.
+- AC: group name includes zone id for operators; supervisors join a wildcard/all group; verified with two logged-in sessions of different roles.
+- Points: 5
+
+**US-4.3** As a developer, I have a fallback so the dashboard still functions (via polling) if WebSocket connection fails.
+- AC: simple reconnect logic + polling fallback documented, not necessarily production-grade, but present.
+- Points: 3
+
+**Definition of done for E4:** two browser tabs logged in as different roles, triggering a spike causes correct, role-filtered live delivery, demonstrated in a recorded clip.
+
+---
+
+### E5 — RBAC & Incident Management
+
+**US-5.1** As an admin, I define three roles: Operator, Supervisor, Admin, with distinct permissions.
+- AC: Django Groups + custom DRF permission classes; Operator = read own zone only; Supervisor = read all + acknowledge/resolve; Admin = full CRUD on zones/sensors/users.
+- Points: 8
+
+**US-5.2** As a supervisor, I can group related alerts into a single Incident.
+- AC: `Incident` model with M2M or FK-reverse to `Alert`, status (open/acknowledged/resolved), assigned user, timestamps for each status change.
+- Points: 5
+
+**US-5.3** As an operator, I can acknowledge an alert/incident, and this is tracked in an audit log.
+- AC: simple `AuditLog` model or `django-simple-history` on Incident, capturing who changed status and when.
+- Points: 5
+
+**Definition of done for E5:** automated permission tests exist proving Operator cannot access another zone's data via API (not just hidden in UI — actually blocked at the API level).
+
+---
+
+### E6 — AI Summary Agent
+
+**US-6.1** As a supervisor, I see a human-readable summary attached to each Incident.
+- AC: on Incident creation/escalation, a Celery task calls a local Ollama model with the incident's readings/context, stores generated summary text on the Incident.
+- Tech notes: keep the agent's job narrow — summarization only, not detection. State this explicitly in your README to preempt "does the LLM detect anomalies?" questions.
+- Points: 8
+
+**US-6.2** As a developer, the agent call is fully async and failure-tolerant.
+- AC: if Ollama is unreachable, Incident still functions, summary field just stays empty/pending with a retry mechanism (Celery retry policy).
+- Points: 3
+
+**Definition of done for E6:** agent isolated in its own `agents` app/service layer, callable independently of the web request cycle, with at least one test using a mocked LLM response.
+
+---
+
+### E7 — Ops Dashboard (Angular)
+
+**US-7.1** As an ops user, I see a live map of zones and sensors, color-coded by status.
+- AC: Leaflet (or Mapbox) map rendering zone polygons + sensor pins; pin color reflects last-known status (normal/warning/critical).
+- Points: 8
+
+**US-7.2** As an ops user, I see a live alert feed that updates without refresh.
+- AC: WebSocket-fed list component, newest alert at top, severity color-coded.
+- Points: 5
+
+**US-7.3** As a supervisor, I can view an Incident detail page including its AI-generated summary and linked alerts.
+- AC: detail view, status change buttons (acknowledge/resolve) wired to API.
+- Points: 5
+
+**Definition of done for E7:** a cold demo (fresh page load) shows map + live feed + at least one incident with summary, recordable as a 2-3 min video.
+
+---
+
+### E8 — Testing, DevOps, Portfolio Polish
+
+**US-8.1** As a developer, I have automated tests covering spatial queries, permissions, and the alert pipeline.
+- AC: minimum — model test for `ST_Contains`, permission test for RBAC (US-5.1's DoD), integration test for spike→alert (US-3.2's DoD).
+- Points: 5
+
+**US-8.2** As a developer, the entire stack runs via one Docker Compose command.
+- AC: `docker compose up` brings up Postgres+PostGIS, Redis, Django (Daphne/ASGI), Celery worker, Celery beat, and (optionally) Ollama container.
+- Points: 5
+
+**US-8.3** As a recruiter, I can understand the project from the README alone.
+- AC: README states clearly: synthetic data disclaimer, architecture diagram, setup instructions, demo video link, explicit list of "what this proves" (Channels, GeoDjango, Celery, RBAC, scoped AI).
+- Points: 2
+
+**US-8.4** As a developer, I have a SonarQube pass (reuse InsureFlow workflow) and a recorded demo video.
+- Points: 3
+
+---
+
+## 3. Sprint-by-Sprint Contents
+
+### Sprint 0 (1 week) — Environment & Learning Spike
+**Contains:** environment setup, PostGIS install, Docker Compose skeleton, GeoDjango tutorial completion.
+**No user stories delivered** — this is infrastructure/learning only. Do not skip it to "save time"; skipping this sprint is exactly how people end up rebuilding their DB from scratch in week 3.
+
+### Sprint 1 (2 weeks) — Core Data Layer
+**Stories:** US-1.1, US-1.2, US-1.3, US-1.4
+**Contains:** `zones`, `sensors`, `accounts` apps; custom user model; seed script; admin map widgets.
+**Exit criteria:** spatial queries work and are tested; admin shows zones/sensors on a map.
+
+### Sprint 2 (2 weeks) — Ingestion & Time-Series
+**Stories:** US-2.1, US-2.2, US-2.3
+**Contains:** `readings` app; ingestion endpoint; simulator management command; index verification.
+**Exit criteria:** simulator running continuously, generating plausible per-type data with spike injection available.
+
+### Sprint 3 (2 weeks) — Celery Anomaly Pipeline
+**Stories:** US-3.1, US-3.2, US-3.3
+**Contains:** Celery + Redis wiring, Celery Beat schedule, z-score detection logic, `alerts` app, duplicate suppression.
+**Exit criteria:** injected spike produces exactly one Alert within one scan cycle automatically.
+
+### Sprint 4 (2-3 weeks — budget extra) — Real-Time Layer
+**Stories:** US-4.1, US-4.2, US-4.3
+**Contains:** Channels + Daphne ASGI setup, WebSocket consumer, Redis channel layer, group broadcasting by zone/role, reconnect/polling fallback.
+**Exit criteria:** two-tab role-based live delivery demo works and is recorded.
+
+### Sprint 5 (2 weeks) — RBAC & Incidents
+**Stories:** US-5.1, US-5.2, US-5.3
+**Contains:** Groups + DRF permission classes, `incidents` app, status workflow, audit logging.
+**Exit criteria:** automated permission tests pass proving API-level access control, not just UI hiding.
+
+### Sprint 6 (2 weeks) — AI Summary Agent
+**Stories:** US-6.1, US-6.2
+**Contains:** `agents` app, Ollama integration, async Celery call on Incident escalation, retry/failure handling.
+**Exit criteria:** incident gets an auto-generated summary; agent tested independently with mocked LLM.
+
+### Sprint 7 (2-3 weeks) — Frontend Dashboard
+**Stories:** US-7.1, US-7.2, US-7.3
+**Contains:** Angular app, Leaflet/Mapbox map, live alert feed component, incident detail view.
+**Exit criteria:** cold-load demo shows map + live feed + incident detail with summary.
+
+### Sprint 8 (2 weeks) — Hardening & Portfolio Polish
+**Stories:** US-8.1, US-8.2, US-8.3, US-8.4
+**Contains:** test suite completion, full Docker Compose, README, SonarQube pass, demo video.
+**Exit criteria:** one-command startup works from a clean clone; video recorded; README readable by a non-technical recruiter in under 3 minutes.
+
+---
+
+## 4. Story Point Summary (rough effort signal)
+
+| Epic | Points |
+|------|--------|
+| E1 | 16 |
+| E2 | 11 |
+| E3 | 15 |
+| E4 | 21 |
+| E5 | 18 |
+| E6 | 11 |
+| E7 | 18 |
+| E8 | 15 |
+| **Total** | **125** |
+
+E4 (Channels) and E7 (frontend) carry the most weight — plan your calendar accordingly, don't front-load easy epics and then run out of runway before the hardest and most demo-visible parts.
+
+---
+
+## 5. Honest notes carried over from earlier discussion
+
+- This is synthetic data, not connected to real infrastructure — say so plainly in the README and in interviews. Overselling this is a credibility risk, not a strength.
+- If job-hunting now: Sprints 1-4 (data layer + Celery + Channels working end-to-end, even ugly) is already a legitimate talking point. Don't block applications on Sprint 8 being done — start applying once Sprint 4 closes and keep building in parallel.
+- If time runs out, cut in this order: incident aggregation logic first, then role granularity (2 roles instead of 3), then frontend polish. Never cut Channels, GeoDjango, Celery, or the one scoped agent — those are the entire pitch.# Smart Grid Ops — Product Backlog & Sprint Plan
+
+**Project:** Real-time smart city infrastructure monitoring platform (traffic / energy / water)
+**Stack:** Django + DRF + Channels + Celery + PostGIS + Redis + Angular + Ollama
+**Purpose:** CV/portfolio project targeting Django roles (Saudi Arabia market)
+
+---
+
+## 1. Epics
+
+| ID | Epic | Why it exists |
+|----|------|----------------|
+| E1 | Zone & Sensor Registry (GeoDjango) | Proves spatial data modeling — rare portfolio skill |
+| E2 | Sensor Data Ingestion & Simulation | Proves handling of high-volume time-series writes |
+| E3 | Anomaly Detection Pipeline (Celery) | Proves async task orchestration, not request-blocking logic |
+| E4 | Real-Time Alerting (Channels) | Proves WebSocket / async Django, the hardest differentiator |
+| E5 | RBAC & Incident Management | Proves you understand Django auth/permissions beyond `is_staff` |
+| E6 | AI Summary Agent | Proves scoped, honest use of LLMs (not agent-cosplay) |
+| E7 | Ops Dashboard (Angular) | Demo-able surface — what recruiters actually watch |
+| E8 | Testing, DevOps, Portfolio Polish | Proves production-mindedness, not just "it runs on my machine" |
+
+---
+
+## 2. Full Product Backlog (User Stories)
+
+Each story has: description, acceptance criteria, technical notes, story points (rough, solo-dev scale).
+
+### E1 — Zone & Sensor Registry
+
+**US-1.1** As an admin, I can define city zones with real geographic boundaries.
+- AC: `Zone` model with `PolygonField`, name, zone type (residential/industrial/transport), created via admin map widget.
+- Tech notes: use `django.contrib.gis.db.models.PolygonField`; enable `OSMWidget` in admin for visual polygon drawing.
+- Points: 5
+
+**US-1.2** As an admin, I can register sensors with exact coordinates inside a zone.
+- AC: `Sensor` model with `PointField`, type (traffic/energy/water), status (active/inactive/faulty), FK to `Zone`.
+- Tech notes: on save, validate point falls within assigned zone using `zone.boundary.contains(point)`.
+- Points: 5
+
+**US-1.3** As a developer, I can query "which zone contains point X" and "which sensors are within N meters of a point."
+- AC: two working spatial queries, unit tested, documented with example in README.
+- Tech notes: `ST_Contains`, `Distance` from `django.contrib.gis.db.models.functions`.
+- Points: 3
+
+**US-1.4** As an admin, I can view all zones/sensors on a map in Django admin.
+- AC: admin list view shows sensor count per zone; map widget shows polygons + points overlaid.
+- Points: 3
+
+**Definition of done for E1:** seed script populates 8-10 zones with real-world-plausible coordinates and 40+ sensors; all spatial queries covered by at least one automated test.
+
+---
+
+### E2 — Sensor Data Ingestion & Simulation
+
+**US-2.1** As a system, I can ingest a sensor reading via API.
+- AC: `POST /api/readings/` accepts `{sensor_id, value, timestamp}`, validates sensor exists and is active, returns 201.
+- Tech notes: index on `(sensor_id, timestamp)`; consider `timestamp` as DB-generated default if not provided.
+- Points: 3
+
+**US-2.2** As a developer, I have a synthetic sensor simulator generating realistic data continuously.
+- AC: `manage.py simulate_sensors` runs indefinitely, posts readings for all active sensors on an interval, with per-type baseline + noise (traffic: 0-100 congestion score, energy: kWh load curve by time of day, water: pressure in bar).
+- Tech notes: build as a Django management command using `time.sleep` loop or `asyncio`; occasional deliberate spike injection via `--inject-anomaly` flag for demo purposes.
+- Points: 5
+
+**US-2.3** As a developer, I can query recent readings per sensor efficiently.
+- AC: endpoint/query returns last N minutes of readings for a sensor in <200ms with 100k+ rows seeded.
+- Tech notes: confirm index is actually used (`EXPLAIN ANALYZE`); this is an interview talking point, don't skip verifying it.
+- Points: 3
+
+**Definition of done for E2:** simulator running continuously for 24h+ without crash; ingestion endpoint load-tested with basic script (even just a loop of 1000 requests).
+
+---
+
+### E3 — Anomaly Detection Pipeline
+
+**US-3.1** As a system, I periodically scan recent readings per sensor for anomalies.
+- AC: Celery Beat task runs every 5 minutes, computes rolling mean/std (last 1h window) per sensor, flags z-score > 3 as anomalous.
+- Tech notes: keep this in plain numpy first; only reach for scikit-learn (isolation forest) as a stretch goal, and be ready to explain the tradeoff in an interview.
+- Points: 8
+
+**US-3.2** As a system, when an anomaly is detected, an Alert record is created (not duplicated if already open for same sensor).
+- AC: `Alert` model created with severity (based on z-score magnitude), linked sensor, timestamp, status=open; duplicate suppression logic so one ongoing anomaly = one alert, not one per scan cycle.
+- Points: 5
+
+**US-3.3** As a developer, I can trigger a manual anomaly scan for testing.
+- AC: management command `manage.py scan_anomalies --once` runs the same logic on demand.
+- Points: 2
+
+**Definition of done for E3:** injecting a synthetic spike (US-2.2's `--inject-anomaly`) reliably produces exactly one Alert within one scan cycle, verified by test.
+
+---
+
+### E4 — Real-Time Alerting (Channels)
+
+**US-4.1** As an ops dashboard user, I receive live alerts via WebSocket without refreshing.
+- AC: Channels consumer at `/ws/alerts/`, client joins a group based on zone or "all" (per role), new Alert triggers broadcast to relevant group(s) within 1s of creation.
+- Tech notes: this is the hardest sprint — budget 1.5-2x the estimate. Use Redis as the channel layer backend (you'll already have Redis for Celery, reuse it).
+- Points: 13
+
+**US-4.2** As a supervisor, I see alerts from all zones; as an operator, I only see alerts from my assigned zone.
+- AC: group name includes zone id for operators; supervisors join a wildcard/all group; verified with two logged-in sessions of different roles.
+- Points: 5
+
+**US-4.3** As a developer, I have a fallback so the dashboard still functions (via polling) if WebSocket connection fails.
+- AC: simple reconnect logic + polling fallback documented, not necessarily production-grade, but present.
+- Points: 3
+
+**Definition of done for E4:** two browser tabs logged in as different roles, triggering a spike causes correct, role-filtered live delivery, demonstrated in a recorded clip.
+
+---
+
+### E5 — RBAC & Incident Management
+
+**US-5.1** As an admin, I define three roles: Operator, Supervisor, Admin, with distinct permissions.
+- AC: Django Groups + custom DRF permission classes; Operator = read own zone only; Supervisor = read all + acknowledge/resolve; Admin = full CRUD on zones/sensors/users.
+- Points: 8
+
+**US-5.2** As a supervisor, I can group related alerts into a single Incident.
+- AC: `Incident` model with M2M or FK-reverse to `Alert`, status (open/acknowledged/resolved), assigned user, timestamps for each status change.
+- Points: 5
+
+**US-5.3** As an operator, I can acknowledge an alert/incident, and this is tracked in an audit log.
+- AC: simple `AuditLog` model or `django-simple-history` on Incident, capturing who changed status and when.
+- Points: 5
+
+**Definition of done for E5:** automated permission tests exist proving Operator cannot access another zone's data via API (not just hidden in UI — actually blocked at the API level).
+
+---
+
+### E6 — AI Summary Agent
+
+**US-6.1** As a supervisor, I see a human-readable summary attached to each Incident.
+- AC: on Incident creation/escalation, a Celery task calls a local Ollama model with the incident's readings/context, stores generated summary text on the Incident.
+- Tech notes: keep the agent's job narrow — summarization only, not detection. State this explicitly in your README to preempt "does the LLM detect anomalies?" questions.
+- Points: 8
+
+**US-6.2** As a developer, the agent call is fully async and failure-tolerant.
+- AC: if Ollama is unreachable, Incident still functions, summary field just stays empty/pending with a retry mechanism (Celery retry policy).
+- Points: 3
+
+**Definition of done for E6:** agent isolated in its own `agents` app/service layer, callable independently of the web request cycle, with at least one test using a mocked LLM response.
+
+---
+
+### E7 — Ops Dashboard (Angular)
+
+**US-7.1** As an ops user, I see a live map of zones and sensors, color-coded by status.
+- AC: Leaflet (or Mapbox) map rendering zone polygons + sensor pins; pin color reflects last-known status (normal/warning/critical).
+- Points: 8
+
+**US-7.2** As an ops user, I see a live alert feed that updates without refresh.
+- AC: WebSocket-fed list component, newest alert at top, severity color-coded.
+- Points: 5
+
+**US-7.3** As a supervisor, I can view an Incident detail page including its AI-generated summary and linked alerts.
+- AC: detail view, status change buttons (acknowledge/resolve) wired to API.
+- Points: 5
+
+**Definition of done for E7:** a cold demo (fresh page load) shows map + live feed + at least one incident with summary, recordable as a 2-3 min video.
+
+---
+
+### E8 — Testing, DevOps, Portfolio Polish
+
+**US-8.1** As a developer, I have automated tests covering spatial queries, permissions, and the alert pipeline.
+- AC: minimum — model test for `ST_Contains`, permission test for RBAC (US-5.1's DoD), integration test for spike→alert (US-3.2's DoD).
+- Points: 5
+
+**US-8.2** As a developer, the entire stack runs via one Docker Compose command.
+- AC: `docker compose up` brings up Postgres+PostGIS, Redis, Django (Daphne/ASGI), Celery worker, Celery beat, and (optionally) Ollama container.
+- Points: 5
+
+**US-8.3** As a recruiter, I can understand the project from the README alone.
+- AC: README states clearly: synthetic data disclaimer, architecture diagram, setup instructions, demo video link, explicit list of "what this proves" (Channels, GeoDjango, Celery, RBAC, scoped AI).
+- Points: 2
+
+**US-8.4** As a developer, I have a SonarQube pass (reuse InsureFlow workflow) and a recorded demo video.
+- Points: 3
+
+---
+
+## 3. Sprint-by-Sprint Contents
+
+### Sprint 0 (1 week) — Environment & Learning Spike
+**Contains:** environment setup, PostGIS install, Docker Compose skeleton, GeoDjango tutorial completion.
+**No user stories delivered** — this is infrastructure/learning only. Do not skip it to "save time"; skipping this sprint is exactly how people end up rebuilding their DB from scratch in week 3.
+
+### Sprint 1 (2 weeks) — Core Data Layer
+**Stories:** US-1.1, US-1.2, US-1.3, US-1.4
+**Contains:** `zones`, `sensors`, `accounts` apps; custom user model; seed script; admin map widgets.
+**Exit criteria:** spatial queries work and are tested; admin shows zones/sensors on a map.
+
+### Sprint 2 (2 weeks) — Ingestion & Time-Series
+**Stories:** US-2.1, US-2.2, US-2.3
+**Contains:** `readings` app; ingestion endpoint; simulator management command; index verification.
+**Exit criteria:** simulator running continuously, generating plausible per-type data with spike injection available.
+
+### Sprint 3 (2 weeks) — Celery Anomaly Pipeline
+**Stories:** US-3.1, US-3.2, US-3.3
+**Contains:** Celery + Redis wiring, Celery Beat schedule, z-score detection logic, `alerts` app, duplicate suppression.
+**Exit criteria:** injected spike produces exactly one Alert within one scan cycle automatically.
+
+### Sprint 4 (2-3 weeks — budget extra) — Real-Time Layer
+**Stories:** US-4.1, US-4.2, US-4.3
+**Contains:** Channels + Daphne ASGI setup, WebSocket consumer, Redis channel layer, group broadcasting by zone/role, reconnect/polling fallback.
+**Exit criteria:** two-tab role-based live delivery demo works and is recorded.
+
+### Sprint 5 (2 weeks) — RBAC & Incidents
+**Stories:** US-5.1, US-5.2, US-5.3
+**Contains:** Groups + DRF permission classes, `incidents` app, status workflow, audit logging.
+**Exit criteria:** automated permission tests pass proving API-level access control, not just UI hiding.
+
+### Sprint 6 (2 weeks) — AI Summary Agent
+**Stories:** US-6.1, US-6.2
+**Contains:** `agents` app, Ollama integration, async Celery call on Incident escalation, retry/failure handling.
+**Exit criteria:** incident gets an auto-generated summary; agent tested independently with mocked LLM.
+
+### Sprint 7 (2-3 weeks) — Frontend Dashboard
+**Stories:** US-7.1, US-7.2, US-7.3
+**Contains:** Angular app, Leaflet/Mapbox map, live alert feed component, incident detail view.
+**Exit criteria:** cold-load demo shows map + live feed + incident detail with summary.
+
+### Sprint 8 (2 weeks) — Hardening & Portfolio Polish
+**Stories:** US-8.1, US-8.2, US-8.3, US-8.4
+**Contains:** test suite completion, full Docker Compose, README, SonarQube pass, demo video.
+**Exit criteria:** one-command startup works from a clean clone; video recorded; README readable by a non-technical recruiter in under 3 minutes.
+
+---
+
+## 4. Story Point Summary (rough effort signal)
+
+| Epic | Points |
+|------|--------|
+| E1 | 16 |
+| E2 | 11 |
+| E3 | 15 |
+| E4 | 21 |
+| E5 | 18 |
+| E6 | 11 |
+| E7 | 18 |
+| E8 | 15 |
+| **Total** | **125** |
+
+E4 (Channels) and E7 (frontend) carry the most weight — plan your calendar accordingly, don't front-load easy epics and then run out of runway before the hardest and most demo-visible parts.
+
+---
+
+## 5. Honest notes carried over from earlier discussion
+
+- This is synthetic data, not connected to real infrastructure — say so plainly in the README and in interviews. Overselling this is a credibility risk, not a strength.
+- If job-hunting now: Sprints 1-4 (data layer + Celery + Channels working end-to-end, even ugly) is already a legitimate talking point. Don't block applications on Sprint 8 being done — start applying once Sprint 4 closes and keep building in parallel.
+- If time runs out, cut in this order: incident aggregation logic first, then role granularity (2 roles instead of 3), then frontend polish. Never cut Channels, GeoDjango, Celery, or the one scoped agent — those are the entire pitch.
