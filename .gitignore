@@ -6,6 +6,7 @@ db.sqlite3
 *.log
 .DS_Store
 .claude/
-README.md
 HOW_IT_WORKS.md
+HOW_IT_WORKS.tex
+productBacklog+sprints
 celerybeat-schedule
